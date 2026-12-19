@@ -110,3 +110,15 @@ test('a serve command serves each side, and approve refuses a pr run', async () 
   assert.equal(await main(['approve', '--all', path.join(f.dir, '.elastishot', 'runs', report.runId)], approve), 2)
   assert.match(approve.err[0]!, /was made by pr; only pairs made by run can be approved/)
 })
+
+test('an absolute serve dir still serves each side from its own tree', async () => {
+  // As a JS config writes it, path.resolve(import.meta.dirname). Served as
+  // given, the base side served the working tree too, and the page passed.
+  const f = await fixture(CONFIG)
+  await f.write('elastishot.config.json', JSON.stringify({ ...CONFIG, pr: { serve: { dir: f.dir } } }, null, 2))
+  const r = io(f.dir)
+  assert.equal(await main(['pr', '--json'], r), 1, r.err.join('\n'))
+  const report = JSON.parse(r.out[0]!)
+  assert.equal(report.pairs[0].status, 'failed')
+  assert.ok(report.pairs[0].locators.changedLocators.some((l: { locator: string }) => l.locator === '[data-testid="cta"]'))
+})

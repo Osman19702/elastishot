@@ -18,6 +18,25 @@ import { isHttpUrl, sharedOrigin, withOrigin } from './urls.ts'
 export type Cleanup = () => Promise<void>
 
 /**
+ * The folder `pr.serve.dir` names, relative to the config folder, so that
+ * each side reads it in its own tree. A JS config often writes it absolute
+ * (`path.resolve(import.meta.dirname, 'dist')`): that path is in the working
+ * tree, and served as it is, the base side would serve the head's build and
+ * every page would pass. A folder outside the repository has no copy in the
+ * base commit, so it is an error.
+ */
+export async function relativeServeDir(dir: string | undefined, configRoot: string, repoRoot: string): Promise<string | undefined> {
+  if (dir === undefined || !path.isAbsolute(dir)) return dir
+  // Real paths on every side: the folder may sit behind a symlink (/tmp on macOS).
+  const real = await realpath(dir).catch(() => path.resolve(dir))
+  const fromRepo = path.relative(await realpath(repoRoot).catch(() => path.resolve(repoRoot)), real)
+  if (fromRepo === '..' || fromRepo.startsWith(`..${path.sep}`) || path.isAbsolute(fromRepo)) {
+    throw new ElastishotError('E_CONFIG', `pr.serve.dir ${dir} is outside the repository, so the base commit has no copy of it; give a folder inside it, relative to the config file`)
+  }
+  return path.relative(await realpath(configRoot).catch(() => path.resolve(configRoot)), real) || '.'
+}
+
+/**
  * The targets with their URLs moved onto a side's origin. With baseUrl, its
  * origin is replaced and its path kept; without, the one origin all
  * absolute target URLs share is. A target on another origin is an error: pr
@@ -74,6 +93,10 @@ export async function openSides(o: OpenSidesOptions): Promise<OpenedSides> {
   }
   const git = gitIn(o.configRoot)
   const top = path.resolve(await git(['rev-parse', '--show-toplevel']))
+  // Settled before anything is checked out or built: an absolute dir is made
+  // relative here, and one outside the repository fails at once.
+  const serve = { ...o.pr.serve }
+  if (serve.dir !== undefined) serve.dir = await relativeServeDir(serve.dir, o.configRoot, top)
   const base = await chooseBase(git, { ...(o.base ? { base: o.base } : {}), env: o.env ?? process.env })
   const head = await headState(git)
   o.log(`elastishot: comparing ${head.dirty ? 'the working tree' : `HEAD (${head.sha.slice(0, 7)})`} with ${base.ref} (${base.sha.slice(0, 7)}, ${base.rule})`)
@@ -109,7 +132,6 @@ export async function openSides(o: OpenSidesOptions): Promise<OpenedSides> {
   }
 
   check()
-  const serve = o.pr.serve ?? {}
   const baseServer = await startSide('base', baseRoot, serve, o.log)
   o.cleanup.push(() => baseServer.stop())
   check()
