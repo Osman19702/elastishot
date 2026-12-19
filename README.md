@@ -174,7 +174,7 @@ export default {
   pr: {
     install: 'npm ci',                 // in the base worktree only
     build: 'npm run build',            // in both trees
-    serve: { dir: 'dist', spa: true }, // or a command: { command: 'npm run preview -- --port {port} --strictPort' }
+    serve: { dir: 'dist', spa: true }, // relative to this file, or absolute inside the repository; or a command: { command: 'npm run preview -- --port {port} --strictPort' }
   },
 }
 ```
@@ -186,7 +186,8 @@ npx elastishot pr --base v2.3.0      # against a tag, a branch or a commit
 
 **How each side runs:**
 - Target URLs are paths. Each side is served on a port of its own, and `baseUrl`, when set, keeps its path.
-- A page the base does not have yet is reported as `new` with the reason; it is not an error.
+- A page the base does not have yet is reported as `new` with the reason; it is not an error. Not having it means it answers 4xx there, or it loads without the target's `expect`: give the targets of a single-page app an `expect`, since such an app answers 200 for any route. Any other failure to capture a page on the base (a timeout, a crash) is an error pair, and the run exits 2.
+- A `capture.storageState` saved for the configured origin, or for a dev server on this machine, is moved onto each side's origin, with the cookies of its host, so both sides are signed in.
 - The run folder holds the report, `junit.xml` with `--junit`, and `summary.md`. In GitHub Actions the same table is appended to the job summary.
 - Nothing is written to `baselines/`, and the worktree is removed afterwards. Use `--keep` to inspect it.
 - A server command must listen on `{port}`, or on `$PORT`. A server that falls back to another port when its own is busy (Vite without `--strictPort`) fails the run rather than being compared.
@@ -242,10 +243,13 @@ Subpath exports: `elastishot` (isomorphic core), `elastishot/engine` (create an 
 
 ## Reports
 
-- `index.html`: one card per pair with status, similarity, counts, thumbnails and the top changed locators; filters by status.
+- `index.html`: one card per pair with status, similarity, counts, thumbnails, the top changed locators and the pair's warnings; filters by status.
 - `pairs/<id>/report.html`: the viewer with mode toolbar, side-by-side images, a region table linked to the viewer, changed locators, warnings and details.
 - `report.json`: everything the pages show, schema `elastishot.report/1` (see `docs/ELEMENT-MAP.md`).
 - `junit.xml`: one testcase per pair; failures carry the reasons and the changed locators.
+- `summary.md` (with `pr`, or `report.markdown: true`): one table row per pair that needs a look, then the messages of their warnings. A pass whose warning says part of the page was not compared, or that the capture was an error page or a redirect (`PARTIAL_COVERAGE`, `CAPTURE_ERROR_PAGE`, `CAPTURE_REDIRECTED`), is one of them; the clean passes fold away below.
+
+The console prints one line per pair, and a pair's warning codes end its line: `PASS home [desktop]  score 100.0%  +0 -0 ~0 >0  warning: PARTIAL_COVERAGE`. Read the warning before trusting such a pass.
 
 Images are written as files next to the pages, thumbnails are inlined so `index.html` is portable on its own. `--single-file` inlines every image for a report that must be a single attachment; expect a few MB per pair.
 

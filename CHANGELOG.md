@@ -6,6 +6,55 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Content added at the foot of a page, above padding both captures end in,
+  is reported.** On a dark page a card's shadow is too faint to count as
+  content, so the padding below a new last card was flat rows only. The row
+  alignment dropped that shared padding, the new card became the edge of the
+  page, and the crop rules left it out: the pair passed at 100% with only a
+  `PARTIAL_COVERAGE` warning.
+  - When the global alignment did not move the candidate, flat padding at
+    either edge now stays matched if the gap beside it holds content.
+  - More padding alone is still not a change.
+  - Over 240 real pairs from a portfolio's runs, the six dark-theme pairs that
+    passed this way now fail with the two added regions their light-theme
+    twins had. The other 234 results are unchanged.
+- **Warnings reach the console, `summary.md` and the summary page.** Before,
+  only the pair page showed them, so a pass that left part of the page out
+  read like a clean one everywhere else.
+  - The console line ends with the pair's warning codes:
+    `PASS home [desktop]  score 100.0%  +0 -0 ~0 >0  warning: PARTIAL_COVERAGE`.
+  - `summary.md` (and so the GitHub job summary) has a Warnings column and
+    lists the messages of the pairs that need a look.
+  - A pass with `PARTIAL_COVERAGE`, `CAPTURE_ERROR_PAGE` or
+    `CAPTURE_REDIRECTED` needs a look: it stays in the main table instead of
+    folding away with the clean passes.
+  - Each card of `index.html` lists its pair's warnings.
+- **An absolute `pr.serve.dir` serves each side from its own tree.** A JS
+  config that wrote `path.resolve(import.meta.dirname, 'dist')` named the
+  working tree's folder, so the base side served the branch's build too and
+  every page passed. The folder is now read relative to the config file in
+  each tree. One outside the repository is an error, raised before anything is
+  checked out or built.
+- **In `pr`, a saved `storageState` signs both sides in.** Playwright keeps
+  localStorage per exact origin, and `pr` serves each side on a port of its
+  own, so state saved against the configured origin applied to neither side.
+  Both rendered the signed-out page, and anything that changed behind the
+  sign-in passed unseen.
+  - For each side, the origins that are the configured one, or on this
+    machine's loopback, move onto the side's origin, with the cookies of
+    their hosts.
+  - State for other sites, such as a sign-in provider, is left as it is.
+- **In `pr`, a base page that fails to capture is an error, not a new
+  page.** A timeout, a crash or a server that went away on the base became
+  a `new` pair: exit 1, which the GitHub Action reports as a notice.
+  - A page the base does not have is still new: it answers 4xx there, or it
+    loads without the target's `expect`, as a single-page app does for a
+    route it does not know.
+  - Any other failure is an error pair that says what went wrong on the
+    base, and the run exits 2.
+
 ### Documentation
 
 - `docs/EXAMPLES.md` shows the projects that use Elastishot on every change,
