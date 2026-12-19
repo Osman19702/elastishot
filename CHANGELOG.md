@@ -6,6 +6,28 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
+The headline: five ways a real visual change could pass, or be reported as
+something it was not, are closed.
+
+This release:
+- reports content added at the bottom of a page, above the padding both
+  captures end in, which passed at 100% on dark pages;
+- shows warnings on the console line, in `summary.md` and on the summary page,
+  so a pass that left part of the page out no longer reads like a clean one;
+- fixes three ways `pr` could compare the wrong thing: an absolute
+  `serve.dir`, a saved `storageState`, and a base page that failed to capture.
+
+Comparison results move, which is why this is a minor release. Over 240 real
+pairs, the six dark-theme pages that passed with an added card now fail with
+two added regions; the other 234 results are unchanged. The UI lab still finds
+43 of 43 planted changes, with 1 noise region.
+
+The output changes too. The console line ends with a pair's warning codes, and
+the `summary.md` table has a Warnings column. In `pr`, a base page that times
+out or crashes is now an error (exit 2) instead of a new page (exit 1).
+
 ### Fixed
 
 - **Content added at the foot of a page, above padding both captures end in,
@@ -486,7 +508,8 @@ First public release.
 - Four test tiers: unit, engine, browser and Gherkin acceptance scenarios
   driving the built CLI; a UI lab with ground truth under `examples/ui-lab`.
 
-[Unreleased]: https://github.com/Osman19702/elastishot/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Osman19702/elastishot/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Osman19702/elastishot/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Osman19702/elastishot/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Osman19702/elastishot/compare/v0.1.7...v0.2.0
 [0.1.7]: https://github.com/Osman19702/elastishot/compare/v0.1.6...v0.1.7
