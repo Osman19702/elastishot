@@ -38,35 +38,28 @@ The first release candidate exists and is field-tested.
   scenarios; a field test on 13 real public pages; the Lumen UI lab
   (`examples/ui-lab`) with ground truth that scores every run.
 
-Remaining for the tag: NOTICE and provenance in the release workflow, npm
-publish, repository public.
-
-## 0.2 — Trust (October 2026)
+## 0.2 — Trust (September 2026, done)
 
 Make every result easier to believe and harder to misread.
 
 - **Exact row alignment** (shipped ahead of 0.2): same-scale captures are
   aligned row by row from row hashes, so insertions of any height keep the
   rows below them exact. The lab's noise count went from 19 regions to 1.
-
-- **Column-axis structural alignment.** Sidebars that widen and columns that
-  reorder are today's biggest source of noise; the strip alignment gains a
-  horizontal pass.
-- **Move naming.** Moved blocks name both the element that left and the
-  element that arrived; swapped cards read as "moved", not "changed".
-- **Resized elements in the report** (already in the element maps) shown in
-  the changed-elements table with their old and new size.
+- **Lanes for side-by-side columns** (0.2.0): a column that grows on its own
+  is aligned on its own, so a card whose columns grow unevenly is no longer
+  reported as stripes across the whole card.
 - **Ignore by selector**, not only by box: `ignore: ['[data-testid=clock]']`
   masks the element wherever it lands. *Shipped in 0.3 as ignore by locator.*
-- **Flaky-region memory.** Regions that flip between consecutive runs of the
-  same target are flagged as unstable instead of failing the run again.
 - **GitHub Action** with a job summary and the run folder as an artifact.
   *Shipped in 0.3: `elastishot pr` writes the job summary, and a separate
   Action wraps it.*
-- **Performance:** worker threads for multi-target runs, optional WASM SIMD
-  build of opencv.js.
 
-## 0.3 — Pull requests (October 2026)
+The rest of the 0.2 plan did not ship: column-axis alignment, move naming,
+the old and new size of resized elements, flaky-region memory and the
+performance work. Those items are under
+[Still open on trust](#still-open-on-trust).
+
+## 0.3 — Pull requests (October 2026, done)
 
 Make the first useful check one command, with nothing to set up first.
 
@@ -83,7 +76,24 @@ Make the first useful check one command, with nothing to set up first.
   animations, an `expect` selector, and redirect warnings.
 - **Ignore by locator**, resolved through the element maps on both sides.
 
-## 0.4 — Teams (November to December 2026)
+## 0.4 — No silent passes (December 2026, done)
+
+A pass must mean the page was compared. A review of real runs found five ways
+a change could pass, or be reported as something it was not, and 0.4.0
+closes them.
+
+- **Content added at the foot of a page is reported.** On a dark page the
+  padding below a new last card counted as blank. The card was left at the
+  edge as a crop, and the pair passed at 100% with only a `PARTIAL_COVERAGE`
+  warning.
+- **Warnings reach every report.** The console line, `summary.md` and the
+  summary page show them. A pass that left part of the page out stays in
+  front of the reviewer.
+- **`pr` compares the right pages.** An absolute `serve.dir` serves each side
+  from its own tree, and a saved `storageState` signs both sides in. A base
+  page that fails to capture is an error, not a new page.
+
+## 0.5 — Teams (first half of 2027)
 
 Make the workflow shared rather than personal.
 
@@ -99,7 +109,7 @@ Make the workflow shared rather than personal.
 - **Reporters as plugins:** PR comment reporter, Slack reporter, S3 upload,
   each a small package using the public `Reporter` contract.
 
-## 1.0 — Stable (first quarter 2027)
+## 1.0 — Stable (second half of 2027)
 
 Freeze what people build on.
 
@@ -112,7 +122,7 @@ Freeze what people build on.
 - Report accessibility: keyboard paths through the viewer, screen-reader
   labels for regions, reduced-motion blink.
 
-## Beyond 1.0 — Hosted (2027)
+## Beyond 1.0 — Hosted (after 1.0)
 
 The open core stays complete; a hosted service adds what a team cannot keep
 in a repo: baselines per branch with retention, history across runs,
@@ -120,6 +130,30 @@ shareable report links with access control, checks and comments through a
 GitHub App, approval in the browser. It consumes the same public report
 format and is an opt-in reporter; the CLI never contacts it unless
 configured.
+
+## Still open on trust
+
+These are the items from the 0.2 plan that did not ship, and what 0.4.0 left
+open. Each would make a result easier to believe, but none has a release yet.
+
+- **Same-capture mode.** `run` and `pr` capture both sides with the same
+  viewport. In those runs, a band at the edge is content that was added or
+  removed, never a crop. Today a bar under about 30 rows, or a banner taller
+  than about a tenth of the capture, still passes with only a
+  `PARTIAL_COVERAGE` warning when it is added at the very top.
+- **Removals at the foot of a dark page** are reported as removed, not as
+  small changed regions.
+- **Column-axis structural alignment.** Sidebars that widen and columns that
+  reorder are the biggest remaining source of noise. The strip alignment gains
+  a horizontal pass.
+- **Move naming.** Moved blocks name both the element that left and the
+  element that arrived, and swapped cards read as "moved", not "changed".
+- **Resized elements** appear in the changed-elements table with their old and
+  new size, not only the change.
+- **Flaky-region memory.** Regions that flip between consecutive runs of the
+  same target are flagged as unstable instead of failing the run again.
+- **Performance:** worker threads for multi-target runs, and an optional WASM
+  SIMD build of opencv.js.
 
 ## Native screenshots
 
