@@ -6,10 +6,10 @@ import { before, test } from 'node:test'
 import { isElastishotError } from '../../src/core/errors.ts'
 import { iou } from '../../src/core/geometry.ts'
 import { columnModes, rowsAround } from '../../src/core/column-modes.ts'
-import { cloneImage, createImage, cropImage, fillRect, imagesEqual } from '../../src/core/image.ts'
+import { cloneImage, createImage, cropImage, fillRect, imagesEqual, type RGBA } from '../../src/core/image.ts'
 import { readImageFile } from '../../src/node/io.ts'
 import type { Box, CompareResult, DiffRegion, RasterImage, RegionKind } from '../../src/core/types.ts'
-import { COLUMNS_LINE, COLUMNS_PAIRS, addNoise, collapseRows, columnChanges, createColumnsPage, createPage, insertBlankRows, insertRows, moveBlock, padTo, recolor, scaleImage, shiftImage, strokeChange, glyphSpot, type ColumnsPair } from '../fixtures/synth.ts'
+import { COLUMNS_LINE, COLUMNS_PAIRS, addNoise, collapseRows, columnChanges, createColumnsPage, createPage, insertBlankRows, insertRows, moveBlock, padTo, recolor, scaleImage, shiftImage, strokeChange, glyphSpot, textLine, type ColumnsPair } from '../fixtures/synth.ts'
 import { engine } from '../support/cv.ts'
 
 before(() => engine.warmup())
@@ -560,4 +560,71 @@ test('a screenshot changed in place with a lone insertion far below it: the page
   const changed = ofKind(r, 'changed')
   assert.ok(changed.length > 0, describe(r))
   assert.ok(changed.every((x) => x.boxBaseline!.y >= baseline.manifest.shot.y && x.boxBaseline!.y + x.boxBaseline!.h <= baseline.manifest.shot.y + baseline.manifest.shot.h), describe(r))
+})
+
+// A page of project cards that ends in plain padding, like a portfolio's
+// Projects page. Each card casts a soft shadow, black at 12% fading out over
+// 28 rows as a CSS box-shadow draws it. On the dark theme that shadow spreads
+// the grey levels by 2 at most, too little to count as content, so the
+// padding the two captures end in is flat rows only.
+interface CardsTheme { bg: RGBA; card: RGBA; border: RGBA; text: RGBA; accent: RGBA }
+const DARK_CARDS: CardsTheme = { bg: [11, 15, 22, 255], card: [17, 24, 39, 255], border: [31, 41, 55, 255], text: [156, 163, 175, 255], accent: [96, 165, 250, 255] }
+const LIGHT_CARDS: CardsTheme = { bg: [255, 255, 255, 255], card: [249, 250, 251, 255], border: [229, 231, 235, 255], text: [75, 85, 99, 255], accent: [37, 99, 235, 255] }
+const CARD_H = 300
+
+function cardsPage(theme: CardsTheme, cards: number, options: { bottomPad?: number; note?: boolean } = {}): RasterImage {
+  const width = 1000
+  const top = 104
+  const pitch = CARD_H + 12
+  const noteH = options.note ? 20 : 0
+  const height = top + cards * pitch + noteH + (options.bottomPad ?? 36)
+  const img = createImage(width, height, theme.bg)
+  fillRect(img, { x: 0, y: 0, w: width, h: 64 }, theme.card)
+  fillRect(img, { x: 32, y: 20, w: 120, h: 24 }, theme.accent)
+  for (let i = 0; i < cards; i++) {
+    const y = top + i * pitch
+    fillRect(img, { x: 150, y, w: 700, h: CARD_H }, theme.border)
+    fillRect(img, { x: 151, y: y + 1, w: 698, h: CARD_H - 2 }, theme.card)
+    fillRect(img, { x: 174, y: y + 24, w: 220, h: 120 }, theme.accent)
+    for (let line = 0; line < 9; line++) textLine(img, 420, y + 28 + line * 24, 300 + ((i * 53 + line * 37) % 90), i * 31 + line + 1, theme.text)
+  }
+  if (options.note) textLine(img, 150, top + cards * pitch + 5, 500, 4242, theme.text)
+  // The shadows go on last, and only where the page background shows.
+  for (let i = 0; i < cards; i++) {
+    const below = top + i * pitch + CARD_H
+    for (let k = 0; k < 28 && below + k < height; k++) {
+      const keep = 1 - 0.12 * (1 - k / 28)
+      for (let x = 156; x < 844; x++) {
+        const p = ((below + k) * width + x) * 4
+        if (img.data[p] !== theme.bg[0] || img.data[p + 1] !== theme.bg[1] || img.data[p + 2] !== theme.bg[2]) continue
+        for (let c = 0; c < 3; c++) img.data[p + c] = Math.round(theme.bg[c]! * keep)
+      }
+    }
+  }
+  return img
+}
+
+for (const [name, theme] of [['dark', DARK_CARDS], ['light', LIGHT_CARDS]] as const) {
+  test(`a card added at the end of a ${name} page, above the padding both captures end in, is reported as added`, async () => {
+    const r = await engine.compare(cardsPage(theme, 2), cardsPage(theme, 3))
+    assert.equal(r.summary.passed, false, describe(r))
+    assert.ok(ofKind(r, 'added').length >= 1, describe(r))
+    assert.ok(r.summary.structural.insertedRows >= CARD_H, describe(r))
+    assert.equal(r.summary.warnings.filter((w) => w.code === 'PARTIAL_COVERAGE').length, 0, describe(r))
+  })
+}
+
+test('a line of text added at the foot of a dark page, above its padding, is reported as added', async () => {
+  // 20 rows: at the edge, a gap this short counts as jitter and is dropped.
+  const r = await engine.compare(cardsPage(DARK_CARDS, 2), cardsPage(DARK_CARDS, 2, { note: true }))
+  assert.equal(r.summary.passed, false, describe(r))
+  assert.ok(ofKind(r, 'added').length >= 1, describe(r))
+})
+
+test('more padding at the foot of a dark page is still not a change', async () => {
+  // The gap beside the shared flat rows holds no content, so it stays an edge
+  // gap and the crop rules leave it out, as they did before.
+  const r = await engine.compare(cardsPage(DARK_CARDS, 2), cardsPage(DARK_CARDS, 2, { bottomPad: 56 }))
+  assert.equal(ofKind(r, 'added').length, 0, describe(r))
+  assert.equal(r.summary.passed, true, describe(r))
 })
