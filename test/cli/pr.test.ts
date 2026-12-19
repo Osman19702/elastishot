@@ -153,3 +153,29 @@ test('a storage state saved for the configured origin signs both sides in', asyn
   assert.ok(locators.includes('[data-testid="plan"]'), locators.join(', '))
 })
 
+test('a base page that cannot be captured is an error; one without the expected element is new', async () => {
+  const f = await fixture({
+    ...CONFIG,
+    capture: { fullPage: true, timeoutMs: 3000 },
+    targets: [...CONFIG.targets, { name: 'busy', url: '/busy/' }, { name: 'account', url: '/account/', expect: '[data-testid="greeting"]' }],
+  })
+  await mkdir(path.join(f.dir, 'busy'))
+  await mkdir(path.join(f.dir, 'account'))
+  // On the base, the page polls for ever and never settles; the account page is a sign-in screen.
+  await f.write('busy/index.html', `<!doctype html><html><body><h1>Status</h1><script>setInterval(() => fetch('/busy/?t=' + Date.now()).catch(() => {}), 150)</script></body></html>`)
+  await f.write('account/index.html', '<!doctype html><html><body><h1 data-testid="signin">Sign in</h1></body></html>')
+  // Only the new pages: the fixture's own page stays changed in the working tree.
+  f.git('add', 'busy', 'account')
+  f.git('commit', '-q', '-m', 'busy and account pages')
+  await f.write('busy/index.html', '<!doctype html><html><body><h1>Status</h1><p>All systems normal.</p></body></html>')
+  await f.write('account/index.html', '<!doctype html><html><body><h1 data-testid="greeting">Welcome back</h1></body></html>')
+  const r = io(f.dir)
+  assert.equal(await main(['pr', '--json'], r), 2, r.err.join('\n'))
+  const pairs = JSON.parse(r.out[0]!).pairs as Array<{ target: string; status: string; error?: string; failReasons: string[] }>
+  const by = (name: string) => pairs.find((p) => p.target === name)!
+  assert.equal(by('home').status, 'failed')
+  assert.equal(by('busy').status, 'error')
+  assert.match(by('busy').error!, /^could not capture it on main@[0-9a-f]{7}: cannot open http:\/\/127\.0\.0\.1:\d+\/busy\/: .*Timeout 3000ms/)
+  assert.equal(by('account').status, 'new')
+  assert.match(by('account').failReasons[0]!, /^not on main@[0-9a-f]{7}: .*expected \[data-testid="greeting"\] on the page, but it is not there/)
+})

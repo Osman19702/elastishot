@@ -6,9 +6,9 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import { createCaptureAdapter, type CaptureAdapter, type CaptureOptions, type CaptureTarget } from '../capture/index.ts'
+import { createCaptureAdapter, EXPECT_STAGE, type CaptureAdapter, type CaptureOptions, type CaptureTarget } from '../capture/index.ts'
 import type { Engine } from '../core/engine-seam.ts'
-import { ElastishotError } from '../core/errors.ts'
+import { ElastishotError, isElastishotError } from '../core/errors.ts'
 import type { CompareOptions, RegionKind, Snapshot } from '../core/types.ts'
 import { comparePair, type Plugin, type Reporter, type ReporterOutput } from '../pipeline.ts'
 import { buildReport, isReportJson, type PairReport, type PairStatus, type PrContext, type ReportJson } from '../report/schema.ts'
@@ -291,6 +291,7 @@ class ElastishotImpl implements Elastishot {
         absent: new Map(),
         baseLabel: `${sides.base.ref}@${sides.base.sha.slice(0, 7)}`,
         headLabel: sides.head.dirty ? 'working tree' : `HEAD@${sides.head.sha.slice(0, 7)}`,
+        failed: new Map(),
         from: configuredOrigin(this.config),
         headOrigin: sides.head.origin,
       }
@@ -310,11 +311,18 @@ class ElastishotImpl implements Elastishot {
           snapshot.meta.target = t.name
           await writeSnapshotDir(baselineDirFor(pr.baselineDir, t.name, t.viewport.name), snapshot)
         } catch (error) {
-          pr.absent.set(t.key, (error as Error).message.split('\n')[0]!)
+          const reason = (error as Error).message.split('\n')[0]!
+          // A single-page app answers 200 for a route it does not have: the
+          // target's expect is what says the page is not there. Any other
+          // failure (a timeout, a crash, a server gone) is no sign of a new
+          // page, and reported as one it would turn a broken base into a
+          // notice.
+          if (isElastishotError(error, 'E_CAPTURE') && error.stage === EXPECT_STAGE) pr.absent.set(t.key, reason)
+          else pr.failed.set(t.key, reason)
         }
       }
-      if (pr.absent.size === baseTargets.length) {
-        const [reason] = pr.absent.values()
+      if (pr.absent.size + pr.failed.size === baseTargets.length) {
+        const [reason] = [...pr.failed.values(), ...pr.absent.values()]
         throw new ElastishotError('E_CAPTURE', `nothing could be captured on ${pr.baseLabel}: ${reason}`)
       }
       await sides.stopBase()
@@ -358,6 +366,8 @@ class ElastishotImpl implements Elastishot {
       return this.#errorPair(runDir, meta, baselineSide, null, message, started, t.url)
     }
     if (pr && !(await isSnapshotDir(dir))) {
+      const failure = pr.failed.get(t.key)
+      if (failure !== undefined) return this.#errorPair(runDir, meta, null, candidate, `could not capture it on ${pr.baseLabel}: ${failure}`, started, `${pr.baseLabel} ${where}`)
       return writePairArtifacts(
         runDir,
         { ...meta, baseline: { ...candidate, source: `not on ${pr.baseLabel}` }, candidate, result: null, locators: null, status: 'new', failReasons: [`not on ${pr.baseLabel}: ${pr.absent.get(t.key) ?? 'no capture'}`], durationMs: performance.now() - started },
@@ -571,8 +581,10 @@ interface FinishOptions {
 /** What #runTarget needs to know in a pr run: where the base captures went and how to label the sides. */
 interface PrSide {
   baselineDir: string
-  /** Targets the base could not capture, by key, with the reason. */
+  /** Targets the base does not have (a 4xx, or no `expect` on the page), by key, with the reason: new pairs. */
   absent: Map<string, string>
+  /** Targets the base has but could not be captured on, by key, with the reason: error pairs. */
+  failed: Map<string, string>
   baseLabel: string
   headLabel: string
   /** The origin the configured targets are written for, which each side's storage state moves off. */
