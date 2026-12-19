@@ -3,10 +3,11 @@
  * served on this machine in the same run, so fonts and the browser are the
  * same on both sides and no baseline is ever committed.
  */
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import type { StorageState } from '../capture/index.ts'
 import { ElastishotError } from '../core/errors.ts'
 import { resolveTargets, type PrConfig, type PrSteps, type ResolvedConfig, type ResolvedTarget } from './config.ts'
 import { addWorktree, chooseBase, gitIn, headState, removeWorktree, type BaseChoice } from './git.ts'
@@ -45,7 +46,7 @@ export async function relativeServeDir(dir: string | undefined, configRoot: stri
  */
 export function prTargets(config: ResolvedConfig, filter: string[], origin: string): ResolvedTarget[] {
   const absolute = config.targets.map((t) => t.url).filter(isHttpUrl)
-  const from = config.baseUrl ? new URL(config.baseUrl).origin : sharedOrigin(absolute)
+  const from = configuredOrigin(config)
   if (!config.baseUrl && absolute.length && !from) {
     throw new ElastishotError('E_CONFIG', `pr needs every target on one origin, or baseUrl with relative target URLs; the targets use ${[...new Set(absolute.map((u) => new URL(u).origin))].join(', ')}`)
   }
@@ -57,6 +58,59 @@ export function prTargets(config: ResolvedConfig, filter: string[], origin: stri
     if (own !== from) throw new ElastishotError('E_CONFIG', `target "${t.name}" is on ${own}, not ${from}; pr compares the project's own pages (use compare for external ones)`)
     return { ...t, url: withOrigin(configured, origin) }
   })
+}
+
+/** The origin the configured targets are written for: baseUrl's, or the one all absolute target URLs share. */
+export function configuredOrigin(config: ResolvedConfig): string | null {
+  return config.baseUrl ? new URL(config.baseUrl).origin : sharedOrigin(config.targets.map((t) => t.url).filter(isHttpUrl))
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+const isLoopbackHost = (host: string): boolean => LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost')
+
+/**
+ * A storage state for one side of a pr run. Playwright keeps localStorage per
+ * exact origin, and pr serves each side on a port of its own, so state saved
+ * against the configured origin, or against a dev server on this machine,
+ * applied to neither side: both rendered the signed-out page, and the pair
+ * passed. Its origins, and the cookies of their hosts, move onto the side's
+ * origin. State for other sites (a sign-in provider) is left as it is.
+ */
+export async function storageStateFor(state: string | StorageState | undefined, from: string | null, origin: string): Promise<StorageState | undefined> {
+  if (state === undefined) return undefined
+  let raw: StorageState
+  if (typeof state === 'string') {
+    try {
+      raw = JSON.parse(await readFile(state, 'utf8')) as StorageState
+    } catch (cause) {
+      throw new ElastishotError('E_CONFIG', `cannot read capture.storageState ${state}: ${(cause as Error).message}`, { cause })
+    }
+  } else raw = state
+  const to = new URL(origin)
+  const fromHost = from ? new URL(from).hostname : null
+  const moves = (o: string): boolean => {
+    try {
+      const u = new URL(o)
+      return u.origin === from || isLoopbackHost(u.hostname)
+    } catch {
+      return false
+    }
+  }
+  // Two saved origins can land on the one side origin; their items merge, the later winning.
+  const origins = new Map<string, StorageState['origins'][number]>()
+  for (const entry of raw.origins ?? []) {
+    const key = moves(entry.origin) ? to.origin : entry.origin
+    const prior = origins.get(key)
+    if (!prior) origins.set(key, { ...entry, origin: key, localStorage: [...entry.localStorage] })
+    else for (const item of entry.localStorage) prior.localStorage = [...prior.localStorage.filter((i) => i.name !== item.name), item]
+  }
+  // A cookie set for the configured host, or for a parent domain of it, is sent to it.
+  const domainMatches = (host: string): boolean => host === fromHost || (fromHost !== null && fromHost.endsWith(`.${host}`))
+  const cookies = (raw.cookies ?? []).map((c) => {
+    const host = c.domain.replace(/^\./, '')
+    return domainMatches(host) || isLoopbackHost(host) ? { ...c, domain: to.hostname } : c
+  })
+  return { ...raw, cookies, origins: [...origins.values()] }
 }
 
 function stepsFor(spec: string | PrSteps | undefined, aString: 'base' | 'both'): { base?: string; head?: string } {

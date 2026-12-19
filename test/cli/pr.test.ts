@@ -3,7 +3,7 @@
  * working tree of a throwaway repository, compared without baselines.
  */
 import assert from 'node:assert/strict'
-import { access, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
@@ -122,3 +122,34 @@ test('an absolute serve dir still serves each side from its own tree', async () 
   assert.equal(report.pairs[0].status, 'failed')
   assert.ok(report.pairs[0].locators.changedLocators.some((l: { locator: string }) => l.locator === '[data-testid="cta"]'))
 })
+
+/** A page that shows its content only to a signed-in session, kept in localStorage. */
+const signedInPage = (plan: string): string => `<!doctype html><html><head><meta charset="utf-8"><style>body { margin: 0; padding: 32px; font: 16px/1.5 sans-serif; }</style></head><body><main id="app"></main><script>
+document.getElementById('app').innerHTML = localStorage.getItem('session') === 'yes'
+  ? '<h1 data-testid="greeting">Welcome back</h1><p data-testid="plan">Your plan: ${plan}</p>'
+  : '<h1 data-testid="signin">Sign in</h1><p>Use your account to go on.</p>'
+</script></body></html>`
+
+test('a storage state saved for the configured origin signs both sides in', async () => {
+  // pr serves each side on a port of its own; localStorage saved for the
+  // configured origin applied to neither, both showed the sign-in page, and
+  // the changed plan passed unseen.
+  const origin = 'http://127.0.0.1:4174'
+  const f = await fixture({
+    ...CONFIG,
+    capture: { fullPage: true, storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: 'session', value: 'yes' }] }] } },
+    targets: [{ name: 'account', url: `${origin}/account/` }],
+  })
+  await mkdir(path.join(f.dir, 'account'))
+  await f.write('account/index.html', signedInPage('Basic'))
+  f.git('add', 'account')
+  f.git('commit', '-q', '-m', 'an account page')
+  await f.write('account/index.html', signedInPage('Pro, billed yearly'))
+  const r = io(f.dir)
+  assert.equal(await main(['pr', '--json'], r), 1, r.err.join('\n'))
+  const pair = JSON.parse(r.out[0]!).pairs[0]
+  assert.equal(pair.status, 'failed')
+  const locators = pair.locators.changedLocators.map((l: { locator: string }) => l.locator)
+  assert.ok(locators.includes('[data-testid="plan"]'), locators.join(', '))
+})
+

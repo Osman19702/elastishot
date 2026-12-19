@@ -16,7 +16,7 @@ import { writePairArtifacts } from './artifacts.ts'
 import { BASELINE_FILES, CANDIDATE_FILES, isSnapshotDir, readSnapshotDir, writeSnapshotDir } from './baselines.ts'
 import { loadConfig, resolveConfig, resolveTargets, validateConfig, type ElastishotConfig, type ResolvedConfig, type ResolvedTarget, type ViewportConfig } from './config.ts'
 import { resolveInput, type ResolvedSide, type SideInput } from './inputs.ts'
-import { openSides, prTargets, type Cleanup, type OpenedSides } from './pr.ts'
+import { configuredOrigin, openSides, prTargets, storageStateFor, type Cleanup, type OpenedSides } from './pr.ts'
 import { htmlReporter, jsonReporter, junitReporter, markdownReporter } from './reporters.ts'
 import { baselineDirFor, makeRunId, pairId, readLatest, slug, writeLatest } from './runs.ts'
 import { ELASTISHOT_VERSION } from './version.ts'
@@ -203,6 +203,13 @@ class ElastishotImpl implements Elastishot {
     return options
   }
 
+  /** Capture options for one side of a pr run: its storage state moved onto the side's origin. */
+  async #onSide(options: CaptureOptions, from: string | null, origin: string): Promise<CaptureOptions> {
+    if (options.storageState === undefined) return options
+    const storageState = await storageStateFor(options.storageState, from, origin)
+    return storageState ? { ...options, storageState } : options
+  }
+
   async #capture(target: CaptureTarget, captureOptions: CaptureOptions, side?: 'base' | 'head'): Promise<Snapshot> {
     const snapshot = await this.#adapterOrCreate().capture(target, captureOptions)
     for (const p of this.#plugins) await p.onCaptured?.({ target, snapshot, ...(side ? { side } : {}) })
@@ -284,13 +291,16 @@ class ElastishotImpl implements Elastishot {
         absent: new Map(),
         baseLabel: `${sides.base.ref}@${sides.base.sha.slice(0, 7)}`,
         headLabel: sides.head.dirty ? 'working tree' : `HEAD@${sides.head.sha.slice(0, 7)}`,
+        from: configuredOrigin(this.config),
+        headOrigin: sides.head.origin,
       }
       // The base pass only captures: its snapshots are this run's baselines.
       const baseTargets = prTargets(this.config, o.targets ?? [], sides.base.origin)
       for (const t of baseTargets) {
         checkAbort(o.signal)
+        const options = await this.#onSide(this.#captureOptions(t.viewport, { ...t.capture, ...o.capture }), pr.from, sides.base.origin)
         try {
-          const snapshot = await this.#capture({ url: t.url, name: t.name }, this.#captureOptions(t.viewport, { ...t.capture, ...o.capture }), 'base')
+          const snapshot = await this.#capture({ url: t.url, name: t.name }, options, 'base')
           // A page the branch adds answers 404 on the base: new on the head side, not an error.
           if ((snapshot.meta.httpStatus ?? 200) >= 400) {
             pr.absent.set(t.key, `HTTP ${snapshot.meta.httpStatus}`)
@@ -331,7 +341,8 @@ class ElastishotImpl implements Elastishot {
     const dir = baselineDirFor(pr?.baselineDir ?? this.config.baselineDir, t.name, t.viewport.name)
     const id = pairId(t.name, t.viewport.name)
     const meta = { id, name: t.name, target: t.name, viewport: t.viewport }
-    const captureOptions = this.#captureOptions(t.viewport, { ...t.capture, ...o.capture })
+    const options = this.#captureOptions(t.viewport, { ...t.capture, ...o.capture })
+    const captureOptions = pr ? await this.#onSide(options, pr.from, pr.headOrigin) : options
     // In a pr run both sides share the path; the ports are throwaway.
     const where = pr ? `${new URL(t.url).pathname}${new URL(t.url).search}` : t.url
     let candidate: ResolvedSide
@@ -564,6 +575,9 @@ interface PrSide {
   absent: Map<string, string>
   baseLabel: string
   headLabel: string
+  /** The origin the configured targets are written for, which each side's storage state moves off. */
+  from: string | null
+  headOrigin: string
 }
 
 function checkAbort(signal?: AbortSignal): void {
