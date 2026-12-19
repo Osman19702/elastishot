@@ -48,11 +48,15 @@ function card(p: PairReport, opts: Required<SummaryOptions>): string {
   const score = p.summary ? `<span class="score" title="similarity">${pct(p.summary.similarity)}</span>` : ''
   const reasons = p.failReasons.length ? `<ul class="reasons">${p.failReasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul>` : ''
   const error = p.error ? `<p class="reasons">${escapeHtml(p.error)}</p>` : ''
+  // On the card as on the pair page: a pass that left part of the page out
+  // must not look like a clean one in the overview.
+  const found = p.summary?.warnings ?? []
+  const warnings = found.length ? `<ul class="warnings">${found.map((w) => `<li><code>${escapeHtml(w.code)}</code> ${escapeHtml(w.message)}</li>`).join('')}</ul>` : ''
   return `<article class="card" data-status="${p.status}">
 <div class="head"><h3>${title} ${viewport}</h3><span class="pill ${p.status}">${STATUS_LABEL[p.status]}</span></div>
 ${thumbs(p)}
 <div>${score} ${counts(p)}</div>
-${locatorList(p, opts.topLocators)}${reasons}${error}
+${locatorList(p, opts.topLocators)}${reasons}${error}${warnings}
 </article>`
 }
 

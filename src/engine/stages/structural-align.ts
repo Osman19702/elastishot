@@ -225,8 +225,24 @@ function exactRowBands(input: GlobalAlignOutput): { bands: Band[]; exact: RowExa
     for (let i = r.b0; i < r.b1; i++) if (!blankA[i]) return false
     return true
   }
-  while (runs.length > 1 && flatRun(runs[0]!)) runs.shift()
-  while (runs.length > 1 && flatRun(runs[runs.length - 1]!)) runs.pop()
+  // Except when the global alignment did not move the candidate: then both
+  // captures start on the same row, the shared flat edge is the page's own
+  // padding, and a gap beside it that holds content is a change inside the
+  // page. Dropping the padding would leave that content at the edge, where
+  // the crop rules skip it: a card added above the bottom padding of a dark
+  // page, whose shadow is too faint to count as content, passed unseen.
+  const topAligned = Math.abs(W.extent.top) < 0.5
+  const gapHasContent = (r: Run | undefined): boolean => {
+    if (!r || r.kind === 'matched') return false
+    if (r.kind === 'inserted') {
+      for (let k = r.c0; k < r.c1; k++) if (!blankB[k]) return true
+    } else {
+      for (let i = r.b0; i < r.b1; i++) if (!blankA[i]) return true
+    }
+    return false
+  }
+  while (runs.length > 1 && flatRun(runs[0]!) && !(topAligned && gapHasContent(runs[1]))) runs.shift()
+  while (runs.length > 1 && flatRun(runs[runs.length - 1]!) && !(topAligned && gapHasContent(runs[runs.length - 2]))) runs.pop()
   const bands = runs.map((r): Band => {
     const baseline = { start: r.b0, end: r.b1 }
     const candidate = { start: cTop + r.c0 - pad, end: cTop + r.c1 - pad }

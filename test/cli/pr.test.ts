@@ -3,7 +3,7 @@
  * working tree of a throwaway repository, compared without baselines.
  */
 import assert from 'node:assert/strict'
-import { access, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
@@ -109,4 +109,73 @@ test('a serve command serves each side, and approve refuses a pr run', async () 
   const approve = io(f.dir)
   assert.equal(await main(['approve', '--all', path.join(f.dir, '.elastishot', 'runs', report.runId)], approve), 2)
   assert.match(approve.err[0]!, /was made by pr; only pairs made by run can be approved/)
+})
+
+test('an absolute serve dir still serves each side from its own tree', async () => {
+  // As a JS config writes it, path.resolve(import.meta.dirname). Served as
+  // given, the base side served the working tree too, and the page passed.
+  const f = await fixture(CONFIG)
+  await f.write('elastishot.config.json', JSON.stringify({ ...CONFIG, pr: { serve: { dir: f.dir } } }, null, 2))
+  const r = io(f.dir)
+  assert.equal(await main(['pr', '--json'], r), 1, r.err.join('\n'))
+  const report = JSON.parse(r.out[0]!)
+  assert.equal(report.pairs[0].status, 'failed')
+  assert.ok(report.pairs[0].locators.changedLocators.some((l: { locator: string }) => l.locator === '[data-testid="cta"]'))
+})
+
+/** A page that shows its content only to a signed-in session, kept in localStorage. */
+const signedInPage = (plan: string): string => `<!doctype html><html><head><meta charset="utf-8"><style>body { margin: 0; padding: 32px; font: 16px/1.5 sans-serif; }</style></head><body><main id="app"></main><script>
+document.getElementById('app').innerHTML = localStorage.getItem('session') === 'yes'
+  ? '<h1 data-testid="greeting">Welcome back</h1><p data-testid="plan">Your plan: ${plan}</p>'
+  : '<h1 data-testid="signin">Sign in</h1><p>Use your account to go on.</p>'
+</script></body></html>`
+
+test('a storage state saved for the configured origin signs both sides in', async () => {
+  // pr serves each side on a port of its own; localStorage saved for the
+  // configured origin applied to neither, both showed the sign-in page, and
+  // the changed plan passed unseen.
+  const origin = 'http://127.0.0.1:4174'
+  const f = await fixture({
+    ...CONFIG,
+    capture: { fullPage: true, storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: 'session', value: 'yes' }] }] } },
+    targets: [{ name: 'account', url: `${origin}/account/` }],
+  })
+  await mkdir(path.join(f.dir, 'account'))
+  await f.write('account/index.html', signedInPage('Basic'))
+  f.git('add', 'account')
+  f.git('commit', '-q', '-m', 'an account page')
+  await f.write('account/index.html', signedInPage('Pro, billed yearly'))
+  const r = io(f.dir)
+  assert.equal(await main(['pr', '--json'], r), 1, r.err.join('\n'))
+  const pair = JSON.parse(r.out[0]!).pairs[0]
+  assert.equal(pair.status, 'failed')
+  const locators = pair.locators.changedLocators.map((l: { locator: string }) => l.locator)
+  assert.ok(locators.includes('[data-testid="plan"]'), locators.join(', '))
+})
+
+test('a base page that cannot be captured is an error; one without the expected element is new', async () => {
+  const f = await fixture({
+    ...CONFIG,
+    capture: { fullPage: true, timeoutMs: 3000 },
+    targets: [...CONFIG.targets, { name: 'busy', url: '/busy/' }, { name: 'account', url: '/account/', expect: '[data-testid="greeting"]' }],
+  })
+  await mkdir(path.join(f.dir, 'busy'))
+  await mkdir(path.join(f.dir, 'account'))
+  // On the base, the page polls for ever and never settles; the account page is a sign-in screen.
+  await f.write('busy/index.html', `<!doctype html><html><body><h1>Status</h1><script>setInterval(() => fetch('/busy/?t=' + Date.now()).catch(() => {}), 150)</script></body></html>`)
+  await f.write('account/index.html', '<!doctype html><html><body><h1 data-testid="signin">Sign in</h1></body></html>')
+  // Only the new pages: the fixture's own page stays changed in the working tree.
+  f.git('add', 'busy', 'account')
+  f.git('commit', '-q', '-m', 'busy and account pages')
+  await f.write('busy/index.html', '<!doctype html><html><body><h1>Status</h1><p>All systems normal.</p></body></html>')
+  await f.write('account/index.html', '<!doctype html><html><body><h1 data-testid="greeting">Welcome back</h1></body></html>')
+  const r = io(f.dir)
+  assert.equal(await main(['pr', '--json'], r), 2, r.err.join('\n'))
+  const pairs = JSON.parse(r.out[0]!).pairs as Array<{ target: string; status: string; error?: string; failReasons: string[] }>
+  const by = (name: string) => pairs.find((p) => p.target === name)!
+  assert.equal(by('home').status, 'failed')
+  assert.equal(by('busy').status, 'error')
+  assert.match(by('busy').error!, /^could not capture it on main@[0-9a-f]{7}: cannot open http:\/\/127\.0\.0\.1:\d+\/busy\/: .*Timeout 3000ms/)
+  assert.equal(by('account').status, 'new')
+  assert.match(by('account').failReasons[0]!, /^not on main@[0-9a-f]{7}: .*expected \[data-testid="greeting"\] on the page, but it is not there/)
 })

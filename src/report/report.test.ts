@@ -106,6 +106,8 @@ test('the summary page has a card per pair with status, score, locators and esca
   assert.match(html, /href="pairs\/home--desktop\/report\.html"/)
   assert.match(html, /data:image\/jpeg;base64,AAAA/)
   assert.match(html, /ERR_CONNECTION_REFUSED/)
+  // the warning shows on the card, not only on the pair page
+  assert.match(html, /<ul class="warnings"><li><code>PARTIAL_COVERAGE<\/code> the candidate covers only 85% of the baseline<\/li><\/ul>/)
   assert.doesNotMatch(html, /<link |src="http/)
 })
 

@@ -52,3 +52,23 @@ test('without a pr context the title is used, and a size cap leaves rows out wit
   assert.match(md, /\d+ more pairs left out to keep this summary small/)
   assert.deepEqual(topLocators(many[0]!), ['[data-testid="t0"]'])
 })
+
+test('a pass that left part of the page out stays in front, with its warning and the message behind it', () => {
+  const warn = (p: PairReport, code: string, message: string): PairReport => ({ ...p, summary: { ...p.summary!, warnings: [{ code, message }] } as PairReport['summary'] })
+  const report = buildReport(
+    [
+      warn(pair('projects', 'passed'), 'PARTIAL_COVERAGE', '1892 candidate rows at the bottom have no counterpart in the baseline and were not compared'),
+      warn(pair('about', 'passed'), 'ALIGN_LOW_SPREAD', 'the matched features cover only a small part of the page'),
+      pair('home', 'passed'),
+    ],
+    { runId: 'r', elastishotVersion: '0', config: { threshold: 0.98, failOn: 'none', command: 'pr' } },
+  )
+  const md = renderMarkdownSummary(report)
+  const [front, folded] = md.split('<details>')
+  assert.match(front!, /\| projects \| desktop \| passed \| 100\.0% \| `\+1 -0 ~2 >0` \| {2}\| `PARTIAL_COVERAGE` \|/)
+  assert.match(front!, /\*\*Warnings\*\*\n\n- projects \[desktop\]: `PARTIAL_COVERAGE` 1892 candidate rows at the bottom have no counterpart in the baseline and were not compared\n/)
+  // An alignment note is no reason to unfold a pass, but its row still names it.
+  assert.doesNotMatch(front!, /\| about \|/)
+  assert.match(folded!, /^<summary>2 passed<\/summary>/)
+  assert.match(folded!, /\| about \| desktop \| passed \| .* \| `ALIGN_LOW_SPREAD` \|/)
+})

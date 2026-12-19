@@ -32,6 +32,14 @@ export interface ElementMapOptions {
 /** Playwright's storage state: cookies and per-origin localStorage, as `context.storageState()` returns it. */
 export type StorageState = Exclude<NonNullable<Parameters<Browser['newContext']>[0]>['storageState'], string | undefined>
 
+/**
+ * The stage an E_CAPTURE carries when the page loaded but a target's
+ * `expect` was not on it: the page is not the one asked for, which in a pr
+ * run means the base does not have it (a single-page app answers 200 for a
+ * route it does not know), not that capturing failed.
+ */
+export const EXPECT_STAGE = 'capture.expect'
+
 /** A fixed moment for the page clock: an ISO date, epoch milliseconds, or that plus a mode. */
 export type ClockOption = string | number | { time: string | number; mode?: 'fixed' | 'install' }
 
@@ -187,7 +195,7 @@ async function captureOnPage(page: Page, target: CaptureTarget, r: Resolved): Pr
     try {
       await page.waitForSelector(r.expect, { state: 'attached', timeout: Math.min(r.timeoutMs, 5_000) })
     } catch (cause) {
-      throw new ElastishotError('E_CAPTURE', `${target.url}: expected ${r.expect} on the page, but it is not there (the page is at ${page.url()})`, { cause })
+      throw new ElastishotError('E_CAPTURE', `${target.url}: expected ${r.expect} on the page, but it is not there (the page is at ${page.url()})`, { cause, stage: EXPECT_STAGE })
     }
   }
   // Animations a waitFor or the lazy-load scroll started late reach their end too.
