@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 
-import { main, type CliIo } from './main.ts'
+import { main, pairLine, type CliIo } from './main.ts'
 
 let tmp = ''
 before(async () => {
@@ -131,4 +131,19 @@ test('approve without a target or --all explains what it needs; report re-render
   assert.match(r.out.at(-2)!, /1 failed/)
   const missing = io()
   assert.equal(await main(['report', path.join(tmp, 'nowhere')], missing), 2)
+})
+
+test('a pair line ends with the codes of its warnings, so a partial pass does not read as a clean one', () => {
+  const base = {
+    id: 'projects--desktop', name: 'projects', target: 'projects', viewport: { name: 'desktop', width: 1280, height: 800 }, failReasons: [], regions: [], artifacts: {},
+    baseline: { source: 'b', map: true }, candidate: { source: 'c', map: true },
+  }
+  const summary = (warnings: Array<{ code: string; message: string }>) => ({ passed: true, similarity: 1, counts: { added: 0, removed: 0, changed: 0, moved: 0 }, warnings, structural: { matchedRows: 1, insertedRows: 0, deletedRows: 0 } })
+  const line = (warnings: Array<{ code: string; message: string }>) => pairLine({ ...base, status: 'passed', summary: summary(warnings) } as unknown as Parameters<typeof pairLine>[0])
+  assert.equal(line([]), 'PASS projects [desktop]  score 100.0%  +0 -0 ~0 >0')
+  assert.equal(line([{ code: 'PARTIAL_COVERAGE', message: 'm' }]), 'PASS projects [desktop]  score 100.0%  +0 -0 ~0 >0  warning: PARTIAL_COVERAGE')
+  assert.equal(
+    line([{ code: 'PARTIAL_COVERAGE', message: 'top' }, { code: 'ALIGN_LOW_SPREAD', message: 'x' }, { code: 'PARTIAL_COVERAGE', message: 'bottom' }]),
+    'PASS projects [desktop]  score 100.0%  +0 -0 ~0 >0  warnings: PARTIAL_COVERAGE, ALIGN_LOW_SPREAD',
+  )
 })
